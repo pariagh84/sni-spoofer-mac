@@ -9,13 +9,12 @@ import SwiftUI
 let spoofLook = Look(bg: Color(0x0F1020), surface: Color(0x181A30), raised: Color(0x232645), line: Color(0x313560), text: Color(0xEDEDFB), muted: Color(0x9A9CC4),
                      accent: Color(0xFF7A59), onAccent: Color(0x2B0D04), good: Color(0x5BE0B3), bad: Color(0xFF8C9B), corner: 24)
 
-struct SpoofSettings: Codable, Equatable { var link = "", sni = "www.hcaptcha.com", ip = "" }
-
 struct SpoofHome: View {
     @ObservedObject var tunnel: Tunnel
     @State private var s = SpoofSettings()
     @State private var loaded = false
     @State private var sharing = false
+    @State private var showOptions = false
     private let look = spoofLook
 
     var body: some View {
@@ -36,12 +35,12 @@ struct SpoofHome: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .bottom, spacing: 8) {
                     Field(label: "Your server link", text: $s.link, hint: "vless://, vmess:// or trojan://", mono: true)
-                    Button("Paste") { s.link = (NSPasteboard.general.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+                    Button("Paste") { s.add(NSPasteboard.general.string(forType: .string) ?? "") }
                         .buttonStyle(.plain).font(.system(size: 13, weight: .semibold)).foregroundStyle(look.accent).frame(height: 38)
                 }
                 Field(label: "Site the filter should see", text: $s.sni, hint: "www.example.com")
-                Field(label: "Server IP address, only if its name is blocked", text: $s.ip, hint: "Found automatically")
             }.disabled(tunnel.isOn).opacity(tunnel.isOn ? 0.55 : 1).panel()
+            Tools(tunnel: tunnel, options: $showOptions, about: "Sites, servers")
             Choices(tunnel: tunnel, sharing: $sharing)
             Button(tunnel.state == .connected ? "Disconnect" : tunnel.state == .connecting ? "Cancel" : "Connect") {
                 if tunnel.isOn { tunnel.disconnect() } else { connect() }
@@ -52,11 +51,12 @@ struct SpoofHome: View {
         .environment(\.look, look)
         .background(Backdrop(state: tunnel.state, look: look, second: Color(0x7A5CFF)))
         .onAppear { tunnel.connectNow = connect }
+        .sheet(isPresented: $showOptions, onDismiss: { Secrets.save("SNI Spoofer", s) }) { SpoofOptions(tunnel: tunnel, s: $s, changed: connect).environment(\.look, look) }
         .sheet(isPresented: $sharing) { ShareSheet(tunnel: tunnel).environment(\.look, look) }
         .modifier(Shell(tunnel: tunnel, look: look, width: 420, height: 760))
         .preferredColorScheme(.dark)
         #if SNAP
-        .onAppear { s.link = "vless://00000000-0000-0000-0000-000000000000@my-server.example.com:443?security=tls" }
+        .onAppear { s.add("vless://00000000-0000-0000-0000-000000000000@my-server.example.com:443?security=tls#My%20server\ntrojan://example-only@second.example.com:443?security=tls#Second%20server") }
         #else
         .onAppear { if !loaded { loaded = true; s = Secrets.load("SNI Spoofer", SpoofSettings.self) ?? s } }
         #endif
@@ -64,8 +64,9 @@ struct SpoofHome: View {
 
     private func connect() {
         guard !s.link.isEmpty else { return }
+        if !s.servers.contains(s.link) { s.servers.append(s.link) }
         Secrets.save("SNI Spoofer", s)
-        tunnel.connect(["mode": "spoof", "spoof": ["link": s.link, "sni": s.sni, "ip": s.ip]])
+        tunnel.connect(["mode": "spoof", "spoof": s.command])
     }
 
     private var server: String {
